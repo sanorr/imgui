@@ -2219,6 +2219,7 @@ enum ImGuiWindowDockStyleCol
     ImGuiWindowDockStyleCol_TabDimmedSelected,
     ImGuiWindowDockStyleCol_TabDimmedSelectedOverline,
     ImGuiWindowDockStyleCol_UnsavedMarker,
+    ImGuiWindowDockStyleCol_TabText,
     ImGuiWindowDockStyleCol_COUNT
 };
 

@@ -1628,6 +1628,7 @@ ImGuiStyle::ImGuiStyle()
     ImageRounding               = 0.0f;             // Rounding of Image() calls.
     ImageBorderSize             = 0.0f;             // Thickness of border around Image() calls.
     TabRounding                 = 5.0f;             // Radius of upper corners of a tab. Set to 0.0f to have rectangular tabs.
+    DockedWindowRounding        = 0.0f;             // Radius of the corners of a window docked in a dock space and of the top corners of the tab bar of its node.
     TabBorderSize               = 0.0f;             // Thickness of border around tabs.
     TabMinWidthBase             = 1.0f;             // Minimum tab width, to make tabs larger than their contents. TabBar buttons are not affected.
     TabMinWidthShrink           = 80.0f;            // Minimum tab width after shrinking, when using ImGuiTabBarFlags_FittingPolicyMixed policy. FLT_MAX: never shrink, will behave like ImGuiTabBarFlags_FittingPolicyScroll.
@@ -1725,6 +1726,7 @@ void ImGuiStyle::ScaleAllSizes(float scale_factor)
     ImageBorderSize = ImTrunc(ImageBorderSize * scale_factor);
     TabRounding = ImTrunc(TabRounding * scale_factor);
     TabBorderSize = ImTrunc(TabBorderSize * scale_factor);
+    DockedWindowRounding = ImTrunc(DockedWindowRounding * scale_factor);
     TabMinWidthBase = ImTrunc(TabMinWidthBase * scale_factor);
     TabMinWidthShrink = ImTrunc(TabMinWidthShrink * scale_factor);
     TabCloseButtonMinWidthSelected = (TabCloseButtonMinWidthSelected > 0.0f && TabCloseButtonMinWidthSelected != FLT_MAX) ? ImTrunc(TabCloseButtonMinWidthSelected * scale_factor) : TabCloseButtonMinWidthSelected;
@@ -3852,7 +3854,7 @@ void ImGui::PopStyleColor(int count)
 
 static const ImGuiCol GWindowDockStyleColors[ImGuiWindowDockStyleCol_COUNT] =
 {
-    ImGuiCol_Text, ImGuiCol_TabHovered, ImGuiCol_Tab, ImGuiCol_TabSelected, ImGuiCol_TabSelectedOverline, ImGuiCol_TabDimmed, ImGuiCol_TabDimmedSelected, ImGuiCol_TabDimmedSelectedOverline, ImGuiCol_UnsavedMarker,
+    ImGuiCol_Text, ImGuiCol_TabHovered, ImGuiCol_Tab, ImGuiCol_TabSelected, ImGuiCol_TabSelectedOverline, ImGuiCol_TabDimmed, ImGuiCol_TabDimmedSelected, ImGuiCol_TabDimmedSelectedOverline, ImGuiCol_UnsavedMarker, ImGuiCol_TabText,
 };
 
 static const ImGuiStyleVarInfo GStyleVarsInfo[] =
@@ -4020,6 +4022,7 @@ const char* ImGui::GetStyleColorName(ImGuiCol idx)
     case ImGuiCol_TabDimmed: return "TabDimmed";
     case ImGuiCol_TabDimmedSelected: return "TabDimmedSelected";
     case ImGuiCol_TabDimmedSelectedOverline: return "TabDimmedSelectedOverline";
+    case ImGuiCol_TabText: return "TabText";
     case ImGuiCol_DockingPreview: return "DockingPreview";
     case ImGuiCol_DockingEmptyBg: return "DockingEmptyBg";
     case ImGuiCol_PlotLines: return "PlotLines";
@@ -7785,7 +7788,9 @@ void ImGui::RenderWindowDecorations(ImGuiWindow* window, const ImRect& title_bar
             {
                 ImRect bg_rect(window->Pos + ImVec2(0, window->TitleBarHeight), window->Pos + window->Size);
                 ImDrawFlags bg_rounding_flags;
-                if (window->DockIsActive)
+                if (window->DockIsActive && DockNodeGetRootNode(window->DockNode)->IsDockSpace())
+                    bg_rounding_flags = ImDrawFlags_RoundBottom; // A window docked in a dock space is rounded on its own, below the tab bar of its node (Stargine)
+                else if (window->DockIsActive)
                     bg_rounding_flags = CalcRoundingFlagsForRectInRect(bg_rect, window->DockNode->HostWindow->Rect(), 0.0f);
                 else
                     bg_rounding_flags = (flags & ImGuiWindowFlags_NoTitleBar) ? ImDrawFlags_RoundAll : ImDrawFlags_RoundBottom;
@@ -8531,6 +8536,8 @@ bool ImGui::Begin(const char* name, bool* p_open, ImGuiWindowFlags flags)
             window->WindowRounding = style.ChildRounding;
         else if (window->RootWindowDockTree->ViewportOwned)
             window->WindowRounding = 0.0f;
+        else if (window->DockIsActive && DockNodeGetRootNode(window->DockNode)->IsDockSpace())
+            window->WindowRounding = style.DockedWindowRounding;
         else
             window->WindowRounding = ((flags & ImGuiWindowFlags_Popup) && !(flags & ImGuiWindowFlags_Modal)) ? style.PopupRounding : style.WindowRounding;
 
@@ -19777,7 +19784,15 @@ static void ImGui::DockNodeUpdate(ImGuiDockNode* node)
     if (node->TabBar && node->TabBar->SelectedTabId)
         node->SelectedTabId = node->TabBar->SelectedTabId;
     else if (node->Windows.Size > 0)
-        node->SelectedTabId = node->Windows[0]->TabId;
+    {
+        // A node without a tab bar keeps the window selected in it while that window is in it
+        bool is_selected_window_in_node = false;
+        for (ImGuiWindow* candidate : node->Windows)
+            if (candidate->TabId == node->SelectedTabId)
+                is_selected_window_in_node = true;
+        if (!is_selected_window_in_node)
+            node->SelectedTabId = node->Windows[0]->TabId;
+    }
 
     // Draw payload drop target
     if (host_window && node->IsVisible)
@@ -19927,7 +19942,18 @@ static void ImGui::DockNodeUpdateTabBar(ImGuiDockNode* node, ImGuiWindow* host_w
     // Hidden tab bar will show a triangle on the upper-left (in Begin)
     if (node->IsHiddenTabBar() || node->IsNoTabBar())
     {
+        // A node without a tab bar shows the window focused last in it, as a tab bar selects the tab of a focused window, then
+        // the window selected in it (SelectedTabId), then its first window
+        ImGuiWindow* focused_window = NULL;
+        for (ImGuiWindow* candidate : node->Windows)
+            if (candidate->LastFrameJustFocused > 0 && (focused_window == NULL || candidate->LastFrameJustFocused > focused_window->LastFrameJustFocused))
+                focused_window = candidate;
+        if (focused_window)
+            node->SelectedTabId = focused_window->TabId;
         node->VisibleWindow = (node->Windows.Size > 0) ? node->Windows[0] : NULL;
+        for (ImGuiWindow* candidate : node->Windows)
+            if (candidate->TabId == node->SelectedTabId)
+                node->VisibleWindow = candidate;
         node->IsFocused = is_focused;
         if (is_focused)
             node->LastFrameFocused = g.FrameCount;
@@ -19998,8 +20024,9 @@ static void ImGui::DockNodeUpdateTabBar(ImGuiDockNode* node, ImGuiWindow* host_w
     if (is_focused)
         node->LastFrameFocused = g.FrameCount;
     ImU32 title_bar_col = GetColorU32(host_window->Collapsed ? ImGuiCol_TitleBgCollapsed : is_focused ? ImGuiCol_TitleBgActive : ImGuiCol_TitleBg);
-    ImDrawFlags rounding_flags = CalcRoundingFlagsForRectInRect(title_bar_rect, host_window->Rect(), g.Style.DockingSeparatorSize);
-    host_window->DrawList->AddRectFilled(title_bar_rect.Min, title_bar_rect.Max, title_bar_col, host_window->WindowRounding, rounding_flags);
+    const bool is_in_dock_space = DockNodeGetRootNode(node)->IsDockSpace();
+    ImDrawFlags rounding_flags = is_in_dock_space ? ImDrawFlags_RoundTop : CalcRoundingFlagsForRectInRect(title_bar_rect, host_window->Rect(), g.Style.DockingSeparatorSize);
+    host_window->DrawList->AddRectFilled(title_bar_rect.Min, title_bar_rect.Max, title_bar_col, is_in_dock_space ? g.Style.DockedWindowRounding : host_window->WindowRounding, rounding_flags);
 
     // Docking/Collapse button
     if (has_window_menu_button)
