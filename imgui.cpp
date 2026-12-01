@@ -7957,6 +7957,13 @@ void ImGui::RenderWindowTitleBarContents(ImGuiWindow* window, const ImRect& titl
         pad_r = ImMax(pad_r, pad_extend * centerness);
     }
 
+    // The icon of the window, before its title as on its tab
+    if (window->TabIcon != NULL && style.WindowTitleAlign.x == 0.0f)
+    {
+        RenderText(ImVec2(title_bar_rect.Min.x + pad_l, title_bar_rect.Min.y + style.FramePadding.y), window->TabIcon);
+        pad_l += CalcTextSize(window->TabIcon).x + style.ItemInnerSpacing.x;
+    }
+
     ImRect layout_r(title_bar_rect.Min.x + pad_l, title_bar_rect.Min.y, title_bar_rect.Max.x - pad_r, title_bar_rect.Max.y);
     ImRect clip_r(layout_r.Min.x, layout_r.Min.y, ImMin(layout_r.Max.x + g.Style.ItemInnerSpacing.x, title_bar_rect.Max.x), layout_r.Max.y);
     if (flags & ImGuiWindowFlags_UnsavedDocument)
@@ -8065,6 +8072,16 @@ bool ImGui::Begin(const char* name, bool* p_open, ImGuiWindowFlags flags)
     if ((flags & ImGuiWindowFlags_NoInputs) == ImGuiWindowFlags_NoInputs)
         flags |= ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize;
 
+    // An off-screen window has the size that it was given, no buttons, and nothing of it is saved
+    const bool is_offscreen = window->OffscreenSize.x > 0.0f;
+    if (is_offscreen)
+    {
+        flags |= ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings;
+        flags &= ~ImGuiWindowFlags_AlwaysAutoResize;
+        p_open = NULL;
+        g.NextWindowData.HasFlags &= ~(ImGuiNextWindowDataFlags_HasPos | ImGuiNextWindowDataFlags_HasSize | ImGuiNextWindowDataFlags_HasSizeConstraint | ImGuiNextWindowDataFlags_HasCollapsed | ImGuiNextWindowDataFlags_HasViewport);
+    }
+
     const int current_frame = g.FrameCount;
     const bool first_begin_of_the_frame = (window->LastFrameActive != current_frame);
     window->IsFallbackWindow = (g.CurrentWindowStack.Size == 0 && g.WithinFrameScopeWithImplicitWindow);
@@ -8112,7 +8129,8 @@ bool ImGui::Begin(const char* name, bool* p_open, ImGuiWindowFlags flags)
         const bool dock_tab_was_visible = window->DockTabIsVisible;
         window->DockIsActive = window->DockNodeIsVisible = window->DockTabIsVisible = false;
 
-        if (has_dock_node || new_auto_dock_node)
+        // An off-screen window stays in its dock node, which keeps its tab, its selection and its size, but is not shown there
+        if (!is_offscreen && (has_dock_node || new_auto_dock_node))
         {
             BeginDocked(window, p_open);
             flags = window->Flags;
@@ -8506,7 +8524,7 @@ bool ImGui::Begin(const char* name, bool* p_open, ImGuiWindowFlags flags)
         // Clamp position/size so window stays visible within its viewport or monitor
         // Ignore zero-sized display explicitly to avoid losing positions if a window manager reports zero-sized window when initializing or minimizing.
         // FIXME: Similar to code in GetWindowAllowedExtentRect()
-        if (!window_pos_set_by_api && !(flags & ImGuiWindowFlags_ChildWindow))
+        if (!window_pos_set_by_api && !(flags & ImGuiWindowFlags_ChildWindow) && !is_offscreen)
         {
             if (!window->ViewportOwned && viewport_rect.GetWidth() > 0 && viewport_rect.GetHeight() > 0.0f)
             {
@@ -17558,6 +17576,8 @@ static void ImGui::UpdateViewportsEndFrame()
                 continue;
         if (viewport->Window && !IsWindowActiveAndVisible(viewport->Window))
             continue;
+        if (viewport->Flags & ImGuiViewportFlags_Offscreen)
+            continue;
         if (i > 0)
             IM_ASSERT(viewport->Window != NULL);
         g.PlatformIO.Viewports.push_back(viewport);
@@ -17676,8 +17696,50 @@ static void ImGui::WindowSelectViewport(ImGuiWindow* window)
     ImGuiWindowFlags flags = window->Flags;
     window->ViewportAllowPlatformMonitorExtend = -1;
 
-    // Restore main viewport if multi-viewport is not supported by the backend
     ImGuiViewportP* main_viewport = (ImGuiViewportP*)(void*)GetMainViewport();
+
+    // An off-screen window owns a viewport, with or without multi-viewport. It is placed over the main viewport, whose windows
+    // it does not overlap since they are in another viewport
+    if (window->OffscreenSize.x > 0.0f)
+    {
+        window->Pos = main_viewport->Pos;
+        window->Size = window->SizeFull = window->OffscreenSize;
+        window->AutoFitFramesX = window->AutoFitFramesY = 0;
+        window->Collapsed = false;
+        window->Viewport = AddUpdateViewport(window, window->ID, window->Pos, window->Size, ImGuiViewportFlags_Offscreen | ImGuiViewportFlags_NoInputs | ImGuiViewportFlags_NoFocusOnAppearing);
+        window->Viewport->DpiScale = main_viewport->DpiScale;
+        window->ViewportOwned = true;
+        window->ViewportId = window->Viewport->ID;
+        return;
+    }
+
+    // What an off-screen window opens, and the windows docked inside it, stay in its viewport
+    ImGuiWindow* parent_window = window->ParentWindow;
+    if (parent_window && parent_window->Viewport && (parent_window->Viewport->Flags & ImGuiViewportFlags_Offscreen) && (flags & (ImGuiWindowFlags_ChildWindow | ImGuiWindowFlags_ChildMenu | ImGuiWindowFlags_Popup | ImGuiWindowFlags_Tooltip)))
+    {
+        window->Viewport = parent_window->Viewport;
+        window->ViewportOwned = false;
+        window->ViewportId = window->Viewport->ID;
+        return;
+    }
+
+    // A window that is no longer off-screen goes back to the viewport that it had, and one that was shown with it finds another
+    if (window->Viewport && (window->Viewport->Flags & ImGuiViewportFlags_Offscreen))
+    {
+        if (window->Viewport->Window == window)
+        {
+            window->ViewportPos = window->OffscreenBackupViewportPos;
+            window->ViewportId = window->OffscreenBackupViewportId;
+        }
+        else
+        {
+            window->ViewportId = 0;
+        }
+        window->Viewport = NULL;
+        window->ViewportOwned = false;
+    }
+
+    // Restore main viewport if multi-viewport is not supported by the backend
     if (!(g.ConfigFlagsCurrFrame & ImGuiConfigFlags_ViewportsEnable))
     {
         SetWindowViewport(window, main_viewport);
@@ -17810,6 +17872,27 @@ static void ImGui::WindowSelectViewport(ImGuiWindow* window)
     //    window->Flags |= ImGuiWindowFlags_NoTitleBar;
 }
 
+void ImGui::SetWindowOffscreen(ImGuiWindow* window, const ImVec2& size)
+{
+    const bool was_offscreen = window->OffscreenSize.x > 0.0f;
+    const bool is_offscreen = size.x > 0.0f && size.y > 0.0f;
+    if (is_offscreen && !was_offscreen)
+    {
+        window->OffscreenBackupPos = window->Pos;
+        window->OffscreenBackupSizeFull = window->SizeFull;
+        window->OffscreenBackupViewportPos = window->ViewportPos;
+        window->OffscreenBackupViewportId = window->ViewportId;
+    }
+    window->OffscreenSize = is_offscreen ? size : ImVec2(0.0f, 0.0f);
+    if (is_offscreen || !was_offscreen)
+        return;
+
+    // A docked window gets its position and its size from its node, and another goes back to where it was. A window always has
+    // a viewport between two frames, so it leaves the off-screen one at its next Begin() (WindowSelectViewport)
+    window->Pos = window->OffscreenBackupPos;
+    window->Size = window->SizeFull = window->OffscreenBackupSizeFull;
+}
+
 void ImGui::WindowSyncOwnedViewport(ImGuiWindow* window, ImGuiWindow* parent_window_in_stack)
 {
     ImGuiContext& g = *GImGui;
@@ -17925,6 +18008,13 @@ void ImGui::UpdatePlatformWindows()
     for (int i = 1; i < g.Viewports.Size; i++)
     {
         ImGuiViewportP* viewport = g.Viewports[i];
+
+        // An off-screen viewport has no platform window, and loses the one of a window that was in a viewport of its own
+        if (viewport->Flags & ImGuiViewportFlags_Offscreen)
+        {
+            DestroyPlatformWindow(viewport);
+            continue;
+        }
 
         // Destroy platform window if the viewport hasn't been submitted or if it is hosting a hidden window
         // (the implicit/fallback Debug##Default window will be registering its viewport then be disabled, causing a dummy DestroyPlatformWindow to be made each frame)
@@ -19060,7 +19150,7 @@ ImGuiDockNode::ImGuiDockNode(ImGuiID id)
     HostWindow = VisibleWindow = NULL;
     CentralNode = OnlyNodeWithWindows = NULL;
     CountNodeWithWindows = 0;
-    LastFrameAlive = LastFrameActive = LastFrameFocused = -1;
+    LastFrameAlive = LastFrameActive = LastFrameFocused = LastFrameFocusSelected = -1;
     LastFocusedNodeId = 0;
     SelectedTabId = 0;
     WantCloseTabId = 0;
@@ -19956,14 +20046,17 @@ static void ImGui::DockNodeUpdateTabBar(ImGuiDockNode* node, ImGuiWindow* host_w
     // Hidden tab bar will show a triangle on the upper-left (in Begin)
     if (node->IsHiddenTabBar() || node->IsNoTabBar())
     {
-        // A node without a tab bar shows the window focused last in it, as a tab bar selects the tab of a focused window, then
-        // the window selected in it (SelectedTabId), then its first window
+        // A node without a tab bar shows the window selected in it (SelectedTabId), or its first window. As a tab bar selects the
+        // tab of a window when it is focused, the focus of a window selects it, once: what is selected afterwards is kept
         ImGuiWindow* focused_window = NULL;
         for (ImGuiWindow* candidate : node->Windows)
-            if (candidate->LastFrameJustFocused > 0 && (focused_window == NULL || candidate->LastFrameJustFocused > focused_window->LastFrameJustFocused))
+            if (candidate->LastFrameJustFocused > node->LastFrameFocusSelected && (focused_window == NULL || candidate->LastFrameJustFocused > focused_window->LastFrameJustFocused))
                 focused_window = candidate;
         if (focused_window)
+        {
             node->SelectedTabId = focused_window->TabId;
+            node->LastFrameFocusSelected = focused_window->LastFrameJustFocused;
+        }
         node->VisibleWindow = (node->Windows.Size > 0) ? node->Windows[0] : NULL;
         for (ImGuiWindow* candidate : node->Windows)
             if (candidate->TabId == node->SelectedTabId)
