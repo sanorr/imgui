@@ -2042,6 +2042,7 @@ struct IMGUI_API ImGuiDockNode
     int                     LastFrameAlive;             // Last frame number the node was updated or kept alive explicitly with DockSpace() + ImGuiDockNodeFlags_KeepAliveOnly
     int                     LastFrameActive;            // Last frame number the node was updated.
     int                     LastFrameFocused;           // Last frame number the node was focused.
+    int                     LastFrameFocusSelected;     // [Leaf node without a tab bar] Frame number of the last focus of a window that selected it, so that each focus selects once and a later SelectedTabId is kept.
     ImGuiID                 LastFocusedNodeId;          // [Root node only] Which of our child docking node (any ancestor in the hierarchy) was last focused.
     ImGuiID                 SelectedTabId;              // [Leaf node only] Which of our tab/window is selected.
     ImGuiID                 WantCloseTabId;             // [Leaf node only] Set when closing a specific tab/window.
@@ -2851,6 +2852,11 @@ struct IMGUI_API ImGuiWindow
     int                     NameBufLen;                         // Size of buffer storing Name. May be larger than strlen(Name)!
     ImGuiID                 MoveId;                             // == window->GetID("#MOVE")
     ImGuiID                 TabId;                              // == window->GetID("#TAB")
+    ImVec2                  OffscreenSize;                      // Size of the window while it is off-screen (SetWindowOffscreen()), or zero
+    ImVec2                  OffscreenBackupPos;                 // Where a window that is not docked goes back to when it leaves its off-screen viewport
+    ImVec2                  OffscreenBackupSizeFull;
+    ImVec2                  OffscreenBackupViewportPos;
+    ImGuiID                 OffscreenBackupViewportId;
     const char*             TabIcon;                            // Text (an icon of an icon font) drawn before the label of the tab of the window when docked, or NULL. Owned by the application, which keeps it alive
     ImGuiID                 ChildId;                            // ID of corresponding item in parent window (for navigation to return from child window to parent window)
     ImGuiID                 PopupId;                            // ID in the popup stack when this window is used as a popup/menu (because we use generic Name/ID for recycling)
@@ -3437,6 +3443,7 @@ namespace ImGui
     IMGUI_API void          ScaleWindowsInViewport(ImGuiViewportP* viewport, float scale);
     IMGUI_API void          DestroyPlatformWindow(ImGuiViewportP* viewport);
     IMGUI_API void          SetWindowViewport(ImGuiWindow* window, ImGuiViewportP* viewport);
+    IMGUI_API void          SetWindowOffscreen(ImGuiWindow* window, const ImVec2& size);    // Show a window alone at a size in a viewport of its own without a platform window, until called with a size of zero. A docked window keeps its place: its node and its tab stay as they are. Call between frames or before the Begin() of the window.
     IMGUI_API void          SetCurrentViewport(ImGuiWindow* window, ImGuiViewportP* viewport);
     IMGUI_API const ImGuiPlatformMonitor*   GetViewportPlatformMonitor(ImGuiViewport* viewport);
     IMGUI_API ImGuiViewportP*               FindHoveredViewportFromPlatformWindowStack(const ImVec2& mouse_platform_pos);
