@@ -13555,7 +13555,8 @@ void ImGui::FocusWindow(ImGuiWindow* window, ImGuiFocusRequestFlags flags)
     // Passing NULL allow to disable keyboard focus
     if (!window)
         return;
-    window->LastFrameJustFocused = g.FrameCount;
+    if (window->RootWindow->OffscreenSize.x <= 0.0f)
+        window->LastFrameJustFocused = g.FrameCount;
 
     // Select in dock node
     // For #2304 we avoid applying focus immediately before the tabbar is visible.
@@ -16784,7 +16785,9 @@ static void ImGui::UpdateViewportsNewFrame()
 
     if (!viewports_enabled)
     {
-        g.MouseViewport = main_viewport;
+        // The mouse is in the main viewport, or in the off-screen one that the application puts it in (AddMouseViewportEvent())
+        ImGuiViewportP* mouse_viewport = (ImGuiViewportP*)FindViewportByID(g.IO.MouseHoveredViewport);
+        g.MouseViewport = (mouse_viewport && (mouse_viewport->Flags & ImGuiViewportFlags_Offscreen)) ? mouse_viewport : main_viewport;
         return;
     }
 
@@ -16982,6 +16985,17 @@ static void ImGui::WindowSelectViewport(ImGuiWindow* window)
         window->ViewportId = window->Viewport->ID;
         return;
     }
+
+    // A window that asks for an off-screen viewport is shown in it, with or without multi-viewport
+    if (g.NextWindowData.HasFlags & ImGuiNextWindowDataFlags_HasViewport)
+        if (ImGuiViewportP* viewport = (ImGuiViewportP*)FindViewportByID(g.NextWindowData.ViewportId))
+            if (viewport->Flags & ImGuiViewportFlags_Offscreen)
+            {
+                window->Viewport = viewport;
+                window->ViewportOwned = false;
+                window->ViewportId = viewport->ID;
+                return;
+            }
 
     // A window that is no longer off-screen goes back to the viewport that it had, and one that was shown with it finds another
     if (window->Viewport && (window->Viewport->Flags & ImGuiViewportFlags_Offscreen))
@@ -19402,7 +19416,8 @@ static void ImGui::DockNodeUpdateTabBar(ImGuiDockNode* node, ImGuiWindow* host_w
     }
 
     // Apply NavWindow focus back to the tab bar
-    if (g.NavWindow && g.NavWindow->RootWindow->DockNode == node)
+    // The focus of an off-screen window, which keeps its place in the node without being shown there, selects nothing
+    if (g.NavWindow && g.NavWindow->RootWindow->DockNode == node && g.NavWindow->RootWindow->OffscreenSize.x <= 0.0f)
         tab_bar->SelectedTabId = g.NavWindow->RootWindow->TabId;
 
     // Selected newly added tabs, or persistent tab ID if the tab bar was just recreated

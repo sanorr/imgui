@@ -4042,7 +4042,7 @@ enum ImGuiViewportFlags_
     ImGuiViewportFlags_IsFocused                = 1 << 13,  // Platform Window: Window is focused (last call to Platform_GetWindowFocus() returned true)
 
     // Without a platform window
-    ImGuiViewportFlags_Offscreen                = 1 << 14,  // Viewport of an off-screen window (SetWindowOffscreen): it has no platform window and no mouse. The application draws its draw data where it wants.
+    ImGuiViewportFlags_Offscreen                = 1 << 14,  // Viewport of an off-screen window (SetWindowOffscreen): it has no platform window, and no mouse unless the application gives it one (AddMouseViewportEvent()). The application draws its draw data where it wants.
 };
 
 // - Currently represents the Platform Window created by the application which is hosting our Dear ImGui windows.
