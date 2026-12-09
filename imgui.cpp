@@ -3937,8 +3937,16 @@ void ImGui::RenderTextEllipsis(ImDrawList* draw_list, const ImVec2& pos_min, con
             text_size_clipped_x -= font->CalcTextSizeA(font_size, FLT_MAX, 0.0f, text_end_ellipsis, text_end_ellipsis + 1).x; // Ascii blanks are always 1 byte
         }
 
-        // Render text, render ellipsis
+        // Render text, render ellipsis. The test engine reads the whole text, which the user reads in a tooltip
+#ifdef IMGUI_ENABLE_TEST_ENGINE
+        if (g.TestEngineHookItems)
+            ImGuiTestEngineHook_ItemText(&g, pos_min, text, text_end_full);
+        g.TestEngineHookTextHeld++;
+#endif
         RenderTextClippedEx(draw_list, pos_min, pos_max, text, text_end_ellipsis, &text_size, ImVec2(0.0f, 0.0f));
+#ifdef IMGUI_ENABLE_TEST_ENGINE
+        g.TestEngineHookTextHeld--;
+#endif
         ImVec4 cpu_fine_clip_rect(pos_min.x, pos_min.y, pos_max.x, pos_max.y);
         ImVec2 ellipsis_pos = ImTrunc(ImVec2(pos_min.x + text_size_clipped_x, pos_min.y));
         font->RenderChar(draw_list, font_size, ellipsis_pos, GetColorU32(ImGuiCol_Text), font->EllipsisChar, &cpu_fine_clip_rect);
@@ -4143,6 +4151,7 @@ ImGuiContext::ImGuiContext(ImFontAtlas* shared_font_atlas)
     WithinFrameScope = WithinFrameScopeWithImplicitWindow = false;
     GcCompactAll = false;
     TestEngineHookItems = false;
+    TestEngineHookTextHeld = 0;
     TestEngine = NULL;
     memset(ContextName, 0, sizeof(ContextName));
 
