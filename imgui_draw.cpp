@@ -7356,6 +7356,12 @@ void ImFont::RenderChar(ImDrawList* draw_list, float size, const ImVec2& pos, Im
 // DO NOT CALL DIRECTLY THIS WILL CHANGE WILDLY IN 2026. Use ImDrawList::AddText().
 void ImFont::RenderText(ImDrawList* draw_list, float size, const ImVec2& pos, ImU32 col, const ImVec4& clip_rect, const char* text_begin, const char* text_end, float wrap_width, ImDrawTextFlags flags)
 {
+#ifdef IMGUI_ENABLE_TEST_ENGINE
+    // Every text that is drawn, for the test engine to read what the user reads, but the characters of a password, which are
+    // drawn while the password font is pushed (PushPasswordFont), and a text that was given whole before it is shortened
+    if (ImGuiContext* g = GImGui; g && g->TestEngineHookItems && g->TestEngineHookTextHeld == 0 && g->InputTextPasswordFontBackupBaked.IndexLookup.Size == 0)
+        ImGuiTestEngineHook_ItemText(g, pos, text_begin, text_end);
+#endif
 begin:
     // Align to be pixel perfect
     float x = pos.x;
